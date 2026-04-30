@@ -127,6 +127,7 @@ def evaluate(data_loader, model, device):
         # acc1, acc5 = accuracy(output, target, topk=(1, 5))
         acc = float(accuracy(output, target, topk=(1,))[0])
         preds = (F.softmax(output, dim=1)[:, 1].detach().cpu().numpy())
+
         trues = (target.detach().cpu().numpy())
         all_preds.extend(preds)
         all_trues.extend(trues)
@@ -188,13 +189,31 @@ def test(data_loader, model, device):
 
         metric_logger.update(loss=loss.item())
 
+    from sklearn.metrics import roc_curve
+    from scipy.optimize import brentq
+    from scipy.interpolate import interp1d
+
+    metric_logger.synchronize_between_processes()
+
+    # EER threshold 계산 후 y_preds 재계산
+    fpr, tpr, thresholds = roc_curve(frame_labels, frame_preds, pos_label=1)
+    eer = brentq(lambda x: 1. - x - interp1d(fpr, tpr)(x), 0., 1.)
+    eer_threshold = float(interp1d(fpr, thresholds)(eer))
+    print(f'EER threshold: {eer_threshold:.4f}')
+    frame_y_preds = (frame_preds >= eer_threshold).astype(int)
+
+    metric_logger.meters['frame_acc'].update(frame_level_acc(frame_labels, frame_y_preds))
+    metric_logger.meters['frame_balanced_acc'].update(frame_level_balanced_acc(frame_labels, frame_y_preds))
+    metric_logger.meters['frame_auc'].update(frame_level_auc(frame_labels, frame_preds))
+    metric_logger.meters['frame_eer'].update(frame_level_eer(frame_labels, frame_preds))
+    '''
     # gather the stats from all processes
     metric_logger.synchronize_between_processes()
     metric_logger.meters['frame_acc'].update(frame_level_acc(frame_labels, frame_y_preds))
     metric_logger.meters['frame_balanced_acc'].update(frame_level_balanced_acc(frame_labels, frame_y_preds))
     metric_logger.meters['frame_auc'].update(frame_level_auc(frame_labels, frame_preds))
     metric_logger.meters['frame_eer'].update(frame_level_eer(frame_labels, frame_preds))
-
+    '''
     print('*[------FRAME-LEVEL------] \n'
           'Acc {frame_acc.global_avg:.3f} Balanced_Acc {frame_balanced_acc.global_avg:.3f} '
           'Auc {frame_auc.global_avg:.3f} EER {frame_eer.global_avg:.3f} loss {losses.global_avg:.3f}'
